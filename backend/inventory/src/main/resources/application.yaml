@@ -80,3 +80,5 @@ logging:
     ecs:
       service:
         name: inventory
+    json:
+      exclude: error.message,error.stack_trace

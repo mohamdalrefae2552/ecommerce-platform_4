@@ -45,8 +45,7 @@ return [
     ],
 
     'outbox' => [
-        // The relay picks up rows the request could not publish itself.
-        'relay_after_seconds' => 3,
+        'relay_output' => env('OUTBOX_RELAY_OUTPUT'),
         'relay_batch' => 100,
         'keep_published_hours' => 24,
     ],

@@ -7,6 +7,7 @@ namespace App\Shared\Http\Middleware;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Context;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -23,17 +24,14 @@ final class RequestId
 
     public const string CONTEXT_KEY = 'request_id';
 
-    private const string ACCEPTED = '/^[A-Za-z0-9._-]{1,128}$/';
+    private const string ACCEPTED = '/^[A-Za-z0-9._-]{1,128}$/D';
 
     /**
      * @param  Closure(Request): Response  $next
      */
     public function handle(Request $request, Closure $next): Response
     {
-        $incoming = $request->headers->get(self::HEADER);
-        $id = is_string($incoming) && preg_match(self::ACCEPTED, $incoming) === 1
-            ? $incoming
-            : (string) Str::ulid();
+        $id = self::validated($request->headers->get(self::HEADER)) ?? (string) Str::ulid();
 
         $request->headers->set(self::HEADER, $id);
         Context::add(self::CONTEXT_KEY, $id);
@@ -42,5 +40,19 @@ final class RequestId
         $response->headers->set(self::HEADER, $id);
 
         return $response;
+    }
+
+    public function terminate(Request $request, Response $response): void
+    {
+        Log::info('request completed', [
+            'request_id' => $request->headers->get(self::HEADER),
+            'method' => $request->method(),
+            'status' => $response->getStatusCode(),
+        ]);
+    }
+
+    public static function validated(mixed $candidate): ?string
+    {
+        return is_string($candidate) && preg_match(self::ACCEPTED, $candidate) === 1 ? $candidate : null;
     }
 }

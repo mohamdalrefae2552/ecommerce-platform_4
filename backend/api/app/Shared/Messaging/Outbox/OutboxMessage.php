@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Shared\Messaging\Outbox;
 
 use App\Shared\Database\HasUppercaseUlids;
+use App\Shared\Http\Middleware\RequestId;
 use App\Shared\Messaging\Message;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -39,6 +40,16 @@ final class OutboxMessage extends Model
 
     public function toMessage(): Message
     {
-        return new Message($this->id, $this->type, $this->payload, $this->created_at->utc()->format('Y-m-d\TH:i:s\Z'));
+        $payload = $this->payload;
+        $requestId = RequestId::validated($payload['_request_id'] ?? null) ?? $this->id;
+        unset($payload['_request_id']);
+
+        return new Message(
+            $this->id,
+            $this->type,
+            $payload,
+            $this->created_at->utc()->format('Y-m-d\TH:i:s\Z'),
+            $requestId,
+        );
     }
 }

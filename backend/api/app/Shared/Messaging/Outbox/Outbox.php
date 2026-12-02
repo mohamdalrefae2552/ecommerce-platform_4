@@ -4,53 +4,48 @@ declare(strict_types=1);
 
 namespace App\Shared\Messaging\Outbox;
 
+use App\Shared\Http\Middleware\RequestId;
 use App\Shared\Messaging\MessagePublisher;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\DB;
-use Psr\Log\LoggerInterface;
-use Throwable;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Transactional outbox (requirement 4, ADR-0015).
  *
  * `record` is called INSIDE the business transaction: the event row commits
  * or rolls back together with the order, so an event can neither be lost
- * nor announce an order that does not exist. Right after the commit the row
- * is published to RabbitMQ; if the broker is down or slow the request still
- * answers, and `outbox:relay` (scheduler) publishes the row later.
+ * nor announce an order that does not exist. The scheduler alone publishes
+ * committed rows, so the HTTP request never waits on RabbitMQ.
  */
 final readonly class Outbox
 {
-    public function __construct(private MessagePublisher $publisher, private LoggerInterface $log) {}
+    public function __construct(private MessagePublisher $publisher) {}
 
     /**
      * @param  array<string, mixed>  $payload
      */
     public function record(string $type, array $payload): void
     {
-        $row = OutboxMessage::query()->create(['type' => $type, 'payload' => $payload]);
+        $requestId = RequestId::validated(Context::get(RequestId::CONTEXT_KEY));
+        if ($requestId !== null) {
+            $payload['_request_id'] = $requestId;
+        }
 
-        DB::afterCommit(function () use ($row): void {
-            try {
-                $this->publish($row);
-            } catch (Throwable $e) {
-                // Not an error for the user: the relay will deliver it.
-                $this->log->warning('outbox: publish deferred to the relay', ['message_id' => $row->id, 'error' => $e->getMessage()]);
-            }
-        });
+        OutboxMessage::query()->create(['type' => $type, 'payload' => $payload]);
     }
 
     /**
-     * Publishes the rows the requests could not publish themselves, oldest
+     * Publishes committed pending rows, oldest
      * first. Rows are locked (SKIP LOCKED) so two relays never send the same
      * row at the same time. Returns the number of rows published.
      */
-    public function relay(int $olderThanSeconds, int $batch): int
+    public function relay(int $batch): int
     {
-        return DB::transaction(function () use ($olderThanSeconds, $batch): int {
+        return DB::transaction(function () use ($batch): int {
             $rows = OutboxMessage::query()
                 ->whereNull('published_at')
-                ->where('created_at', '<=', Carbon::now()->subSeconds($olderThanSeconds))
                 ->orderBy('created_at')
                 ->orderBy('id')
                 ->limit($batch)
@@ -77,10 +72,15 @@ final readonly class Outbox
 
     private function publish(OutboxMessage $row): void
     {
-        $this->publisher->publish($row->toMessage());
+        $message = $row->toMessage();
+        $this->publisher->publish($message);
+        Log::info('outbox message published', [
+            'request_id' => $message->correlationId,
+            'message_id' => $message->id,
+            'order_id' => $message->payload['order_id'] ?? null,
+        ]);
 
-        // Guarded update: harmless if the relay and a request overlap (the
-        // message is then sent twice; consumers are idempotent).
+        // A crash between broker confirmation and commit can cause redelivery.
         OutboxMessage::query()->whereKey($row->id)->whereNull('published_at')->update(['published_at' => Carbon::now()]);
     }
 }

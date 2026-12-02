@@ -23,6 +23,7 @@ x-api-env: &api-env
   LOG_CHANNEL: ${LOG_CHANNEL:-stderr}
   LOG_STACK: ${LOG_STACK:-stderr}
   LOG_LEVEL: ${LOG_LEVEL:-info}
+  LOG_STDERR_FORMATTER: 'App\Shared\Logging\SafeJsonFormatter'
   DB_CONNECTION: pgsql
   DB_HOST: ${DB_HOST:-db-app}
   # Requirement 3 (ADR-0014): reads from the streaming replica, writes to
@@ -167,9 +168,10 @@ services:
       context: backend/api
       target: runtime
     restart: unless-stopped
-    command: ["php", "artisan", "schedule:work"]
+    command: ["sh", "docker/bin/start-scheduler"]
     environment:
       <<: *api-env
+      OUTBOX_RELAY_OUTPUT: /tmp/outbox-relay.pipe
       # The saga reconciler decides on fresh state: it reads the primary.
       DB_READ_HOST: db-app
     volumes:

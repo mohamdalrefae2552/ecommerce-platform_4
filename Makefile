@@ -20,8 +20,8 @@ env_value = $(shell sed -n 's/^$(1)=//p' $(ENV_FILE) | tail -n1 | tr -d '"\r')
 PROJECT   ?= $(or $(call env_value,COMPOSE_PROJECT_NAME),$(notdir $(CURDIR)))
 EDGE_PORT ?= $(or $(call env_value,EDGE_PORT),8080)
 # ENV=prod drops the development overlay (mailpit UI port, Vite dev server);
-# COMPOSE_CI=1 adds the CI caches (compose.ci.yaml).
-COMPOSE_FILES := -f compose.yaml $(if $(filter prod,$(ENV)),,-f compose.dev.yaml) $(if $(COMPOSE_CI),-f compose.ci.yaml)
+# COMPOSE_CI=1 adds the CI caches. MONITOR=1 adds the local monitoring overlay.
+COMPOSE_FILES := -f compose.yaml $(if $(filter prod,$(ENV)),,-f compose.dev.yaml) $(if $(COMPOSE_CI),-f compose.ci.yaml) $(if $(filter 1,$(MONITOR)),-f compose.monitoring.yaml)
 COMPOSE   := docker compose -p $(PROJECT) $(COMPOSE_FILES)
 TOOLS     := $(COMPOSE) --profile tools
 TESTS     := $(COMPOSE) --profile test
@@ -41,6 +41,18 @@ endef
 help: ## List every target
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target> [VAR=value]\n\n"} \
 	  /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+# -------------------------------------------------------------- monitoring --
+.PHONY: monitor-up demo-r6
+monitor-up: ## Start Prometheus and Grafana with the application (requirement 6)
+	@$(MAKE) MONITOR=1 up
+	@echo "Grafana: http://localhost:3000/d/ecommerce-r6 | Alerts: http://localhost:9090/alerts"
+
+demo-r6: ## Prove monitoring under load, trace one order, then stop inventory briefly
+	@curl -fsS --max-time 5 http://localhost:9090/-/ready >/dev/null || { echo 'Start monitoring with make monitor-up'; exit 1; }
+	@$(MAKE) MONITOR=1 scale-load
+	@$(DEMO_ENV) EDGE_URL="http://localhost:$(EDGE_PORT)" PROJECT="$(PROJECT)" \
+	  COMPOSE="$(COMPOSE) $(if $(filter 1,$(MONITOR)),,-f compose.monitoring.yaml)" bash tests/security/scripts/demo-r6.sh
 
 # ----------------------------------------------------------------- stack --
 .PHONY: up down ps logs restart shell-api bootstrap mail-setup

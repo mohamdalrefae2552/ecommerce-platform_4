@@ -23,11 +23,12 @@ beforeEach(function (): void {
     inventory()->defaultAvailable = 100;
 });
 
-function placeOrder(User $customer): string
+/** @param array<string, string> $headers */
+function placeOrder(User $customer, array $headers = []): string
 {
     $product = Product::factory()->create();
 
-    $id = postJson('/api/v1/orders', ['items' => [['product_id' => $product->id, 'quantity' => 2]]], bearer($customer))
+    $id = postJson('/api/v1/orders', ['items' => [['product_id' => $product->id, 'quantity' => 2]]], bearer($customer) + $headers)
         ->assertCreated()
         ->json('data.id');
     assert(is_string($id));
@@ -35,17 +36,23 @@ function placeOrder(User $customer): string
     return $id;
 }
 
-it('publishes order.placed after the order commits, with the documented payload', function (): void {
+it('records order.placed and leaves publishing to the relay', function (): void {
     $customer = User::factory()->create();
 
-    $orderId = placeOrder($customer);
+    $orderId = placeOrder($customer, ['X-Request-Id' => 'r6-order-proof']);
 
+    expect(broker()->published)->toBe([])
+        ->and(OutboxMessage::query()->sole()->published_at)->toBeNull();
+
+    expect(Artisan::call('outbox:relay'))->toBe(0);
     expect(broker()->types())->toBe(['order.placed']);
 
     $message = broker()->published[0];
     $row = OutboxMessage::query()->sole();
 
     expect($message->id)->toBe($row->id)
+        ->and($message->correlationId)->toBe('r6-order-proof')
+        ->and(array_key_exists('_request_id', $message->payload))->toBeFalse()
         ->and($row->published_at)->not->toBeNull()
         ->and($message->payload)->toMatchArray([
             'order_id' => $orderId,
@@ -64,6 +71,8 @@ it('publishes order.status_changed with the old and the new status', function ()
 
     patchJson('/api/v1/orders/'.$order->id.'/status', ['status' => 'confirmed'], bearer(User::factory()->admin()->create()))->assertOk();
 
+    expect(broker()->published)->toBe([]);
+    expect(Artisan::call('outbox:relay'))->toBe(0);
     expect(broker()->types())->toBe(['order.status_changed'])
         ->and(broker()->published[0]->payload)->toMatchArray([
             'order_id' => $order->id,
@@ -89,7 +98,6 @@ it('relays pending events once the broker is back, oldest first, exactly the pen
     $second = placeOrder($customer);
 
     // The broker is still down: the relay fails and nothing is marked.
-    travel(10)->seconds();
     expect(Artisan::call('outbox:relay'))->toBe(1);
     expect(OutboxMessage::query()->whereNull('published_at')->count())->toBe(2);
 
@@ -102,17 +110,6 @@ it('relays pending events once the broker is back, oldest first, exactly the pen
     // Nothing left: a second run publishes nothing again.
     expect(Artisan::call('outbox:relay'))->toBe(0);
     expect(broker()->published)->toHaveCount(2);
-});
-
-it('does not relay an event the request is still about to publish itself', function (): void {
-    broker()->down = true;
-    placeOrder(User::factory()->create());
-    broker()->down = false;
-
-    // Younger than relay_after_seconds: left alone.
-    expect(Artisan::call('outbox:relay'))->toBe(0);
-
-    expect(broker()->published)->toBe([]);
 });
 
 it('records nothing and publishes nothing when the business transaction rolls back', function (): void {
@@ -131,6 +128,8 @@ it('records nothing and publishes nothing when the business transaction rolls ba
 
 it('prunes published rows after the retention period only', function (): void {
     placeOrder(User::factory()->create());
+
+    expect(Artisan::call('outbox:relay'))->toBe(0);
 
     travel(23)->hours();
     expect(Artisan::call('outbox:relay'))->toBe(0);

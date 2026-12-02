@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Shared\Messaging\Amqp;
 
+use App\Shared\Http\Middleware\RequestId;
 use App\Shared\Messaging\InvalidMessage;
 use App\Shared\Messaging\Message;
 use App\Shared\Messaging\MessageHandler;
@@ -82,20 +83,28 @@ final class AmqpConsumer
     private function process(AMQPChannel $channel, QueueConfig $queue, MessageHandler $handler, AMQPMessage $delivery): void
     {
         $attempt = self::attempts($delivery) + 1;
-        $context = ['queue' => $queue->name, 'message_id' => $delivery->get_properties()['message_id'] ?? null, 'attempt' => $attempt];
+        $properties = $delivery->get_properties();
+        $context = [
+            'queue' => $queue->name,
+            'message_id' => $properties['message_id'] ?? null,
+            'request_id' => RequestId::validated($properties['correlation_id'] ?? $properties['message_id'] ?? null),
+            'attempt' => $attempt,
+        ];
 
         try {
-            $handler->handle(self::decode($delivery));
+            $message = self::decode($delivery);
+            $context['order_id'] = $message->payload['order_id'] ?? null;
+            $handler->handle($message);
             $this->log->info('message handled', $context);
         } catch (InvalidMessage $e) {
-            $this->log->error('message parked in the dead-letter queue: invalid', $context + ['error' => $e->getMessage()]);
+            $this->log->error('message parked in the dead-letter queue: invalid', $context + ['exception' => $e]);
             $this->forward($channel, $delivery, $queue->deadLetterQueue(), $attempt, $e);
         } catch (Throwable $e) {
             if ($attempt >= $queue->maxAttempts) {
-                $this->log->error('message parked in the dead-letter queue: attempts exhausted', $context + ['error' => $e->getMessage()]);
+                $this->log->error('message parked in the dead-letter queue: attempts exhausted', $context + ['exception' => $e]);
                 $this->forward($channel, $delivery, $queue->deadLetterQueue(), $attempt, $e);
             } else {
-                $this->log->warning('message failed, it will be retried', $context + ['error' => $e->getMessage()]);
+                $this->log->warning('message failed, it will be retried', $context + ['exception' => $e]);
                 $this->forward($channel, $delivery, $queue->retryQueue(), $attempt, $e);
             }
         }
@@ -113,7 +122,7 @@ final class AmqpConsumer
         $properties = $delivery->get_properties();
         $properties['application_headers'] = new AMQPTable([
             self::HEADER_ATTEMPTS => $attempt,
-            'x-last-error' => mb_substr($error::class.': '.$error->getMessage(), 0, 500),
+            'x-last-error' => $error::class,
             'x-failed-at' => Carbon::now()->utc()->format('Y-m-d\TH:i:s\Z'),
         ]);
 
@@ -148,6 +157,12 @@ final class AmqpConsumer
         $timestamp = $properties['timestamp'] ?? null;
 
         /** @var array<string, mixed> $payload */
-        return new Message($id, $type, $payload, Carbon::createFromTimestampUTC(is_int($timestamp) ? $timestamp : Carbon::now()->getTimestamp())->format('Y-m-d\TH:i:s\Z'));
+        return new Message(
+            $id,
+            $type,
+            $payload,
+            Carbon::createFromTimestampUTC(is_int($timestamp) ? $timestamp : Carbon::now()->getTimestamp())->format('Y-m-d\TH:i:s\Z'),
+            RequestId::validated($properties['correlation_id'] ?? null) ?? $id,
+        );
     }
 }

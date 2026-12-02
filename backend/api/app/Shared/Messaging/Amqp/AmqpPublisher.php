@@ -58,6 +58,7 @@ final class AmqpPublisher implements MessagePublisher
                 'content_type' => 'application/json',
                 'delivery_mode' => AMQPMessage::DELIVERY_MODE_PERSISTENT,
                 'message_id' => $message->id,
+                'correlation_id' => $message->correlationId ?? $message->id,
                 'type' => $message->type,
                 'timestamp' => (int) strtotime($message->occurredAt),
             ],

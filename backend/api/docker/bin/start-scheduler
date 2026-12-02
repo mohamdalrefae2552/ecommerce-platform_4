@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+# Laravel redirects background commands. Forward their output to the container
+# log through a private pipe owned by the same user as the relay.
+if [ ! -p "$OUTBOX_RELAY_OUTPUT" ]; then
+    mkfifo -m 600 "$OUTBOX_RELAY_OUTPUT"
+fi
+# Opening both ends keeps the reader alive between one-second relay runs.
+cat 0<>"$OUTBOX_RELAY_OUTPUT" >&2 &
+exec php artisan schedule:work

@@ -12,6 +12,7 @@ use App\Modules\Users\Models\User;
 use App\Shared\Messaging\InvalidMessage;
 use App\Shared\Messaging\Message;
 use Illuminate\Contracts\Mail\Mailer;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Mail;
 use Mockery\MockInterface;
 
@@ -52,6 +53,9 @@ it('notifies the customer once in the database and once by e-mail when an order 
         ->assertCreated()
         ->json('data.id');
 
+    Mail::assertNothingSent();
+    expect(Artisan::call('outbox:relay'))->toBe(0);
+
     Mail::assertSent(OrderUpdateMail::class, 1);
     Mail::assertSent(OrderUpdateMail::class, fn (OrderUpdateMail $mail): bool => $mail->hasTo($customer->email));
 
@@ -69,6 +73,8 @@ it('notifies the customer of a status change', function (): void {
     $order = Order::factory()->ownedBy($customer)->create();
 
     patchJson('/api/v1/orders/'.$order->id.'/status', ['status' => 'confirmed'], bearer(User::factory()->admin()->create()))->assertOk();
+
+    expect(Artisan::call('outbox:relay'))->toBe(0);
 
     $notification = UserNotification::query()->where('user_id', $customer->id)->sole();
     expect($notification->type)->toBe('order.status_changed')

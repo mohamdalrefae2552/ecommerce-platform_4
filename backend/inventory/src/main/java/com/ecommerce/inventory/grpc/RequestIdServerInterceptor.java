@@ -10,6 +10,8 @@ import io.grpc.Status;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -37,6 +39,7 @@ public class RequestIdServerInterceptor implements ServerInterceptor {
   /** MDC key under which the request id appears in every log line of the call. */
   public static final String MDC_KEY = "request_id";
 
+  private static final Logger log = LoggerFactory.getLogger(RequestIdServerInterceptor.class);
   private static final Pattern VALID_REQUEST_ID = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
 
   @Override
@@ -50,21 +53,26 @@ public class RequestIdServerInterceptor implements ServerInterceptor {
   }
 
   private static <T> T callWithRequestId(String requestId, Supplier<T> action) {
+    String previous = MDC.get(MDC_KEY);
     MDC.put(MDC_KEY, requestId);
     try {
       return action.get();
     } finally {
-      MDC.remove(MDC_KEY);
+      if (previous == null) {
+        MDC.remove(MDC_KEY);
+      } else {
+        MDC.put(MDC_KEY, previous);
+      }
     }
   }
 
   private static void runWithRequestId(String requestId, Runnable action) {
-    MDC.put(MDC_KEY, requestId);
-    try {
-      action.run();
-    } finally {
-      MDC.remove(MDC_KEY);
-    }
+    callWithRequestId(
+        requestId,
+        () -> {
+          action.run();
+          return null;
+        });
   }
 
   private static String resolve(String candidate) {
@@ -98,6 +106,13 @@ public class RequestIdServerInterceptor implements ServerInterceptor {
       if (!headersSent) {
         trailers.put(REQUEST_ID_HEADER, requestId);
       }
+      runWithRequestId(
+          requestId,
+          () ->
+              log.info(
+                  "inventory RPC completed method={} status={}",
+                  getMethodDescriptor().getBareMethodName(),
+                  status.getCode()));
       super.close(status, trailers);
     }
   }

@@ -18,6 +18,7 @@ final readonly class Message
         public string $type,
         public array $payload,
         public string $occurredAt,
+        public ?string $correlationId = null,
     ) {}
 
     public function string(string $key): string

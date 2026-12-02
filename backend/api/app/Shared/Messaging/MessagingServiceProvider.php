@@ -56,7 +56,18 @@ final class MessagingServiceProvider extends ServiceProvider
         $this->commands([ConsumeMessages::class, RelayOutbox::class]);
 
         $this->callAfterResolving(Schedule::class, static function (Schedule $schedule): void {
-            $schedule->command(RelayOutbox::class)->everyFiveSeconds()->withoutOverlapping(1);
+            // evenInMaintenanceMode: events of orders saved just before
+            // `artisan down` must still reach the workers.
+            $relay = $schedule->command(RelayOutbox::class, ['--quiet'])
+                ->everySecond()
+                ->withoutOverlapping(1)
+                ->runInBackground()
+                ->evenInMaintenanceMode();
+
+            $output = Config::get('messaging.outbox.relay_output');
+            if (is_string($output) && $output !== '') {
+                $relay->appendOutputTo($output);
+            }
         });
     }
 }

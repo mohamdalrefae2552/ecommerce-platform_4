@@ -8,11 +8,10 @@ use App\Shared\Messaging\Outbox\Outbox;
 use App\Shared\Messaging\PublishFailed;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Config;
+use Illuminate\Support\Facades\Log;
 
 /**
- * Publishes outbox rows that are still waiting (RabbitMQ was down or slow
- * when the request finished) and prunes old published rows. Scheduled every
- * five seconds by MessagingServiceProvider.
+ * Publishes committed outbox rows and prunes old published rows.
  */
 final class RelayOutbox extends Command
 {
@@ -24,12 +23,11 @@ final class RelayOutbox extends Command
     {
         try {
             $published = $outbox->relay(
-                Config::integer('messaging.outbox.relay_after_seconds'),
                 Config::integer('messaging.outbox.relay_batch'),
             );
         } catch (PublishFailed $e) {
             // The rows stay pending; the next run tries again.
-            $this->components->warn('RabbitMQ is not reachable: '.$e->getMessage());
+            Log::warning('outbox publish failed', ['exception' => $e]);
 
             return self::FAILURE;
         }

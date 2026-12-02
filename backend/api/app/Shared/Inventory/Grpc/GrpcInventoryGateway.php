@@ -203,13 +203,13 @@ final readonly class GrpcInventoryGateway implements InventoryGateway
             self::DEADLINE_EXCEEDED => new InventoryTimeout,
             self::UNAVAILABLE, self::ABORTED, self::RESOURCE_EXHAUSTED, self::CANCELLED => new InventoryUnavailable,
             self::FAILED_PRECONDITION => new StockWouldBeNegative($details),
-            default => $this->violation($code, $details),
+            default => $this->violation($code),
         };
     }
 
-    private function violation(int $code, string $details): InventoryContractViolation
+    private function violation(int $code): InventoryContractViolation
     {
-        Log::error('Inventory call failed', ['grpc_code' => $code, 'details' => $details]);
+        Log::error('Inventory call failed', ['grpc_code' => $code]);
 
         return new InventoryContractViolation('Inventory answered gRPC status '.$code.'.');
     }

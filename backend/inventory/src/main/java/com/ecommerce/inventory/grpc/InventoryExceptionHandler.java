@@ -58,20 +58,20 @@ public class InventoryExceptionHandler implements GrpcExceptionHandler {
   private static StatusException infrastructureFailure(Throwable exception) {
     Optional<String> sqlState = SqlStates.of(exception);
     if (sqlState.filter(RETRYABLE_STATES::contains).isPresent()) {
-      log.warn("Inventory call aborted by the database: {}", exception.getMessage());
+      log.warn("Inventory call aborted by the database");
       return Status.ABORTED.withDescription("inventory busy, retry later").asException();
     }
     if (sqlState.filter(SqlStates.QUERY_CANCELED::equals).isPresent()) {
-      log.warn("Inventory statement timed out: {}", exception.getMessage());
+      log.warn("Inventory statement timed out");
       return CallBudget.deadlineExpired()
           ? Status.DEADLINE_EXCEEDED.withDescription("deadline exceeded").asException()
           : Status.ABORTED.withDescription("inventory busy, retry later").asException();
     }
     if (isConnectionFailure(exception, sqlState)) {
-      log.error("Inventory database unavailable", exception);
+      log.error("Inventory database unavailable");
       return Status.UNAVAILABLE.withDescription("inventory unavailable").asException();
     }
-    log.error("Unexpected failure in a gRPC call", exception);
+    log.error("Unexpected failure in a gRPC call: {}", exception.getClass().getSimpleName());
     return Status.INTERNAL.withDescription("internal error").asException();
   }
 
